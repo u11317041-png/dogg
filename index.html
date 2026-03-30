@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>動物 QR 挑戰（10 題）</title>
+    <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <style>
+        :root {
+            --bg: #f4f6f9;
+            --card: #fff;
+            --text: #2c3e50;
+            --accent: #27ae60;
+            --danger: #c0392b;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 16px;
+        }
+        h1 { font-size: 1.35rem; margin: 0 0 12px; text-align: center; }
+        .panel {
+            background: var(--card);
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,.08);
+            padding: 16px;
+            width: 100%;
+            max-width: 420px;
+        }
+        .meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            font-size: 0.95rem;
+        }
+        .meta strong { color: var(--accent); }
+        #question-img {
+            width: 100%;
+            max-height: 220px;
+            object-fit: contain;
+            border-radius: 8px;
+            background: #eee;
+            display: block;
+        }
+        .hint {
+            text-align: center;
+            margin: 12px 0 8px;
+            font-size: 1.1rem;
+        }
+        .hint span { font-weight: bold; color: #e67e22; }
+        #feedback {
+            min-height: 1.6em;
+            text-align: center;
+            font-size: 0.95rem;
+            margin-bottom: 8px;
+        }
+        #reader {
+            width: 100%;
+            min-height: 240px;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 2px solid #ddd;
+        }
+        #reader video { border-radius: 6px; }
+        .actions { text-align: center; margin-top: 14px; }
+        button {
+            padding: 12px 28px;
+            font-size: 1rem;
+            cursor: pointer;
+            background: var(--accent);
+            border: none;
+            color: #fff;
+            border-radius: 8px;
+            font-weight: 600;
+        }
+        button:disabled { opacity: .55; cursor: not-allowed; }
+        #camera-error {
+            color: var(--danger);
+            font-size: 0.9rem;
+            margin-bottom: 10px;
+            display: none;
+            line-height: 1.45;
+        }
+        #game { display: none; }
+        .end-msg { text-align: center; font-size: 1.15rem; margin: 8px 0; }
+        #img-fallback {
+            display: none;
+            width: 100%;
+            min-height: 160px;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(145deg, #e8eef5, #dfe6ef);
+            border-radius: 8px;
+            font-size: 3rem;
+            flex-direction: column;
+            gap: 8px;
+        }
+        #img-fallback .name { font-size: 1.25rem; font-weight: bold; color: #2c3e50; }
+        .img-wrap { position: relative; width: 100%; }
+        #round-audio { display: none; }
+    </style>
+</head>
+<body>
+    <h1>動物 QR 挑戰（隨機 10 題）</h1>
+    <div class="panel">
+        <div id="camera-error"></div>
+        <div class="actions" id="retry-camera-wrap" style="display:none;">
+            <button type="button" id="retry-camera-btn">重試啟動相機</button>
+        </div>
+        <div id="intro">
+            <p style="margin:0 0 12px; line-height:1.5;">
+                編碼：1＝狗、2＝貓、3＝牛、4＝羊。請準備對應數字的 QR Code。<br>
+                圖片：<code>assets/images/[編碼].png</code>　音效：<code>assets/audio/[編碼].mp3</code>
+            </p>
+            <div class="actions">
+                <button type="button" id="start-btn">開始遊戲</button>
+            </div>
+        </div>
+        <div id="game">
+            <div class="meta">
+                <span id="round-label">第 1 / 10 題</span>
+                <span>得分：<strong id="score-val">0</strong></span>
+            </div>
+            <div class="img-wrap">
+                <img id="question-img" alt="題目圖片" width="400" height="220" decoding="async" />
+                <div id="img-fallback" aria-hidden="true"><span id="img-fallback-emoji">🐾</span><span class="name" id="img-fallback-name"></span></div>
+            </div>
+            <audio id="round-audio" preload="auto"></audio>
+            <p class="hint">請掃描數字 <span id="target-name">—</span> 的 QR（編碼 <span id="target-code">—</span>）</p>
+            <div id="feedback"></div>
+            <div id="reader"></div>
+            <div class="actions">
+                <button type="button" id="restart-btn" style="display:none;">再玩一次</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const LABELS = { 1: '狗', 2: '貓', 3: '牛', 4: '羊' };
+        const TOTAL_ROUNDS = 10;
+
+        const introEl = document.getElementById('intro');
+        const gameEl = document.getElementById('game');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const roundLabel = document.getElementById('round-label');
+        const scoreVal = document.getElementById('score-val');
+        const questionImg = document.getElementById('question-img');
+        const targetName = document.getElementById('target-name');
+        const targetCodeEl = document.getElementById('target-code');
+        const feedback = document.getElementById('feedback');
+        const cameraError = document.getElementById('camera-error');
+        const imgFallback = document.getElementById('img-fallback');
+        const imgFallbackName = document.getElementById('img-fallback-name');
+        const imgFallbackEmoji = document.getElementById('img-fallback-emoji');
+        const roundAudioEl = document.getElementById('round-audio');
+        const retryCameraWrap = document.getElementById('retry-camera-wrap');
+        const retryCameraBtn = document.getElementById('retry-camera-btn');
+
+        const EMOJI = { 1: '🐕', 2: '🐈', 3: '🐄', 4: '🐑' };
+
+        let html5Qr = null;
+        let score = 0;
+        let round = 0;
+        let currentCode = null;
+        let canScan = false;
+        let scannerRunning = false;
+
+        /** 以目前網頁網址為基準，避免路徑錯誤 */
+        function assetImage(code) {
+            return new URL('assets/images/' + code + '.png', window.location.href).href;
+        }
+        function assetAudio(code) {
+            return new URL('assets/audio/' + code + '.mp3', window.location.href).href;
+        }
+
+        function speakAnimalName(code) {
+            if (!window.speechSynthesis) return;
+            const u = new SpeechSynthesisUtterance(LABELS[code]);
+            u.lang = 'zh-TW';
+            u.rate = 1;
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(u);
+        }
+
+        questionImg.addEventListener('error', function () {
+            questionImg.style.display = 'none';
+            imgFallback.style.display = 'flex';
+            if (currentCode) {
+                imgFallbackEmoji.textContent = EMOJI[currentCode] || '🐾';
+                imgFallbackName.textContent = LABELS[currentCode] || '';
+            }
+        });
+        questionImg.addEventListener('load', function () {
+            questionImg.style.display = 'block';
+            imgFallback.style.display = 'none';
+        });
+
+        function randomCode() {
+            return String(Math.floor(Math.random() * 4) + 1);
+        }
+
+        function showCameraError(msg) {
+            cameraError.textContent = msg;
+            cameraError.style.display = 'block';
+        }
+        function hideCameraError() {
+            cameraError.style.display = 'none';
+            cameraError.textContent = '';
+        }
+
+        async function startScanner() {
+            if (location.protocol === 'file:') {
+                throw new Error('請用本機伺服器開啟（例如在此資料夾執行 python -m http.server 8080，再以 http://localhost:8080 開啟），否則無法使用攝影機。');
+            }
+            if (!window.Html5Qrcode) {
+                throw new Error('html5-qrcode 載入失敗，請檢查網路後重新整理。');
+            }
+            const readerId = 'reader';
+            if (!html5Qr) {
+                html5Qr = new Html5Qrcode(readerId);
+            }
+            const config = {
+                fps: 10,
+                qrbox: { width: 250, height: 250 },
+                aspectRatio: 1.0
+            };
+            const tryConfigs = [
+                { facingMode: 'environment' },
+                { facingMode: 'user' }
+            ];
+            let lastErr;
+            for (const camCfg of tryConfigs) {
+                try {
+                    await html5Qr.start(camCfg, config, onScanSuccess, () => {});
+                    scannerRunning = true;
+                    return;
+                } catch (e) {
+                    lastErr = e;
+                }
+            }
+            const devices = await Html5Qrcode.getCameras();
+            if (devices && devices.length) {
+                try {
+                    await html5Qr.start(devices[0].id, config, onScanSuccess, () => {});
+                    scannerRunning = true;
+                    return;
+                } catch (e) {
+                    lastErr = e;
+                }
+            }
+            throw lastErr || new Error('找不到可用的攝影機');
+        }
+
+        async function stopScanner() {
+            if (!html5Qr) return;
+            try {
+                if (scannerRunning) {
+                    await html5Qr.stop();
+                }
+            } catch (_) {}
+            try {
+                await html5Qr.clear();
+            } catch (_) {}
+            scannerRunning = false;
+        }
+
+        function onScanSuccess(decodedText) {
+            if (!canScan || currentCode == null) return;
+            const t = String(decodedText).trim();
+            if (t !== String(currentCode)) {
+                feedback.textContent = '掃到「' + t + '」，請掃描編碼 ' + currentCode + '（' + LABELS[currentCode] + '）';
+                feedback.style.color = '#c0392b';
+                return;
+            }
+            canScan = false;
+            score += 1;
+            scoreVal.textContent = score;
+            feedback.textContent = '正確！';
+            feedback.style.color = '#27ae60';
+            setTimeout(() => {
+                nextRound();
+            }, 900);
+        }
+
+        function playRoundSound(code) {
+            const url = assetAudio(code);
+            roundAudioEl.pause();
+            roundAudioEl.onerror = function () {
+                speakAnimalName(code);
+            };
+            roundAudioEl.src = url;
+            roundAudioEl.load();
+            const p = roundAudioEl.play();
+            if (p && typeof p.catch === 'function') {
+                p.catch(function () {
+                    speakAnimalName(code);
+                });
+            }
+        }
+
+        function applyRoundUI() {
+            roundLabel.textContent = '第 ' + round + ' / ' + TOTAL_ROUNDS + ' 題';
+            targetName.textContent = LABELS[currentCode];
+            targetCodeEl.textContent = currentCode;
+            questionImg.style.display = 'block';
+            imgFallback.style.display = 'none';
+            questionImg.src = assetImage(currentCode) + '?t=' + Date.now();
+            questionImg.alt = LABELS[currentCode];
+            feedback.textContent = '請將 QR 對準掃描框';
+            feedback.style.color = '#2c3e50';
+            canScan = true;
+            playRoundSound(currentCode);
+        }
+
+        function nextRound() {
+            if (round >= TOTAL_ROUNDS) {
+                endGame();
+                return;
+            }
+            round += 1;
+            currentCode = randomCode();
+            applyRoundUI();
+        }
+
+        function endGame() {
+            canScan = false;
+            feedback.innerHTML = '<span class="end-msg">遊戲結束！總分：' + score + ' / ' + TOTAL_ROUNDS + '</span>';
+            feedback.style.color = '#2c3e50';
+            restartBtn.style.display = 'inline-block';
+            retryCameraWrap.style.display = 'none';
+            stopScanner();
+        }
+
+        async function beginGame() {
+            hideCameraError();
+            retryCameraWrap.style.display = 'none';
+            score = 0;
+            round = 0;
+            scoreVal.textContent = '0';
+            currentCode = null;
+            introEl.style.display = 'none';
+            gameEl.style.display = 'block';
+            restartBtn.style.display = 'none';
+            startBtn.disabled = true;
+
+            try {
+                nextRound();
+                await startScanner();
+            } catch (err) {
+                try {
+                    await stopScanner();
+                } catch (_) {}
+                html5Qr = null;
+                const name = err && err.name;
+                let msg = (err && err.message) || String(err);
+                if (name === 'NotAllowedError' || /Permission/i.test(msg)) {
+                    msg = '已拒絕相機權限，請在網址列允許攝影機後再試。';
+                }
+                showCameraError(msg);
+                gameEl.style.display = 'block';
+                introEl.style.display = 'none';
+                retryCameraWrap.style.display = 'block';
+            } finally {
+                startBtn.disabled = false;
+            }
+        }
+
+        startBtn.addEventListener('click', beginGame);
+
+        retryCameraBtn.addEventListener('click', async () => {
+            cameraError.style.display = 'none';
+            retryCameraBtn.disabled = true;
+            try {
+                await startScanner();
+                retryCameraWrap.style.display = 'none';
+            } catch (err) {
+                showCameraError((err && err.message) || String(err));
+            } finally {
+                retryCameraBtn.disabled = false;
+            }
+        });
+
+        restartBtn.addEventListener('click', async () => {
+            restartBtn.disabled = true;
+            hideCameraError();
+            retryCameraWrap.style.display = 'none';
+            try {
+                await stopScanner();
+                html5Qr = null;
+                score = 0;
+                round = 0;
+                scoreVal.textContent = '0';
+                nextRound();
+                await startScanner();
+            } catch (err) {
+                showCameraError((err && err.message) || String(err));
+                retryCameraWrap.style.display = 'block';
+            } finally {
+                restartBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
